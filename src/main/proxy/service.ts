@@ -334,13 +334,13 @@ export class MultiWanService {
         if (this.settings.tunnels[id]) {
           // Never direct for a network meant to be tunnelled: a filtered site would leak out
           // in the clear. The connection fails over to another network instead.
-          const port = this.xray.portFor(id)
-          if (!port) throw new Error(this.xray.error ?? 'Its v2ray tunnel is not running')
+          const tunnelPort = this.xray.portFor(id)
+          if (!tunnelPort) throw new Error(this.xray.error ?? 'Its v2ray tunnel is not running')
           return connectThrough(iface, host, port, false, ATTEMPT_TIMEOUT_MS, signal, {
             enabled: true,
             type: 'socks5',
             host: '127.0.0.1',
-            port
+            port: tunnelPort
           })
         }
         // Through the network's own proxy when it has one: a v2rayNG/v2rayN inbound reached
