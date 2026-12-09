@@ -112,6 +112,16 @@ function mapProxies(
   )
 }
 
+/** Seals any secret as proxy passwords are: undefined when this computer can't (no keychain). */
+export function sealSecret(text: string): string | undefined {
+  return seal(text)
+}
+
+/** What sealSecret sealed, or undefined when this session can't open it. */
+export function unsealSecret(sealed: string): string | undefined {
+  return unseal(sealed)
+}
+
 /** As the main process uses it: its password unsealed, for the proxy connection. */
 function unsealed({ sealedPassword, password, ...proxy }: SavedProxy, id: string): ProxyConfig {
   const known = inMemory.get(id) ?? (sealedPassword ? unseal(sealedPassword) : password)

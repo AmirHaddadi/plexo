@@ -115,4 +115,13 @@ export interface IpcContract {
   multiWanConfigure: { args: [patch: Partial<MultiWanSettings>]; result: MultiWanState }
   /** Opens Telegram's "add proxy" prompt for the Multi-WAN proxy (tg://socks). */
   multiWanOpenTelegram: { args: []; result: void }
+  /** Reads v2rayN's server list and the pasted links again. */
+  multiWanRefreshProfiles: { args: []; result: MultiWanState }
+  /** Adds v2ray share links (one a line, or a base64 subscription). */
+  multiWanAddLinks: { args: [text: string]; result: { added: number; errors: string[] } }
+  multiWanRemoveLink: { args: [key: string]; result: void }
+  /** Picks the xray executable in the OS's dialog; false when cancelled. */
+  multiWanChooseXray: { args: []; result: boolean }
+  /** Picks v2rayN's folder in the OS's dialog; false when cancelled. */
+  multiWanChooseV2rayN: { args: []; result: boolean }
 }

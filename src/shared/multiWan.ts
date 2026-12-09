@@ -17,6 +17,35 @@ export interface MultiWanSettings {
   stickyHosts: string[]
   /** Hosts the PAC file sends direct, past the proxy. Local addresses always go direct. */
   bypassHosts: string[]
+  /** The v2ray profile each network's share goes through, by network id: a ProfileOption key.
+   * A network with none goes out directly (or through its own proxy setting). */
+  tunnels: Record<string, string>
+  /** The xray executable; '' finds it (inside v2rayN, or on the PATH). */
+  xrayPath: string
+  /** v2rayN's data folder; '' finds it where v2rayN keeps it. */
+  v2rayNDir: string
+}
+
+/** A v2ray server a network can be tunnelled through. */
+export interface ProfileOption {
+  /** "v2rayn:<id>" for v2rayN's own, "link:<hash>" for a pasted link. */
+  key: string
+  name: string
+  /** "vless · ws · tls". */
+  detail: string
+  source: 'v2rayN' | 'link'
+  /** Why it can't be used, when it can't. */
+  unsupported?: string
+}
+
+export interface XrayState {
+  status: 'off' | 'starting' | 'running' | 'error'
+  /** The xray found, and its version. */
+  path?: string
+  version?: string
+  error?: string
+  /** v2rayN's folder, when found. */
+  v2rayNDir?: string
 }
 
 export const MULTI_WAN_DEFAULTS: MultiWanSettings = {
@@ -26,7 +55,10 @@ export const MULTI_WAN_DEFAULTS: MultiWanSettings = {
   excluded: [],
   weights: {},
   stickyHosts: [],
-  bypassHosts: []
+  bypassHosts: [],
+  tunnels: {},
+  xrayPath: '',
+  v2rayNDir: ''
 }
 
 const HOST_PATTERN = /^(\*\.)?[a-z0-9.-]+$/i
@@ -41,6 +73,15 @@ function hostList(value: unknown): string[] {
         .filter((h) => h.length <= 253 && HOST_PATTERN.test(h))
     )
   ]
+}
+
+function tunnelMap(value: unknown): Record<string, string> {
+  const result: Record<string, string> = {}
+  if (typeof value !== 'object' || value === null) return result
+  for (const [id, key] of Object.entries(value)) {
+    if (typeof key === 'string' && /^(v2rayn|link):[\w-]{1,80}$/.test(key)) result[id] = key
+  }
+  return result
 }
 
 /** Every field checked on its own, as settings.ts does: the file may be hand-edited. */
@@ -67,7 +108,10 @@ export function sanitizeMultiWan(value: unknown): MultiWanSettings {
       : [],
     weights,
     stickyHosts: hostList(v.stickyHosts),
-    bypassHosts: hostList(v.bypassHosts)
+    bypassHosts: hostList(v.bypassHosts),
+    tunnels: tunnelMap(v.tunnels),
+    xrayPath: typeof v.xrayPath === 'string' ? v.xrayPath.trim() : '',
+    v2rayNDir: typeof v.v2rayNDir === 'string' ? v.v2rayNDir.trim() : ''
   }
 }
 
@@ -92,6 +136,9 @@ export interface UplinkState {
   txRate: number
   rxBytes: number
   txBytes: number
+  /** The v2ray profile its share goes through (a ProfileOption key), and its name. */
+  tunnel?: string
+  tunnelName?: string
   /** "socks5 192.168.42.129:10808" when the network's traffic goes through its proxy
    * (a v2rayNG/v2rayN inbound, say). */
   via?: string
@@ -114,4 +161,6 @@ export interface MultiWanState {
   excludedNetworks: { id: string; name: string }[]
   rxRate: number
   txRate: number
+  xray: XrayState
+  profiles: ProfileOption[]
 }

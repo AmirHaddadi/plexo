@@ -58,5 +58,10 @@ export const IpcChannels = {
   multiWanState: 'multiwan:state',
   multiWanConfigure: 'multiwan:configure',
   multiWanOpenTelegram: 'multiwan:open-telegram',
+  multiWanRefreshProfiles: 'multiwan:refresh-profiles',
+  multiWanAddLinks: 'multiwan:add-links',
+  multiWanRemoveLink: 'multiwan:remove-link',
+  multiWanChooseXray: 'multiwan:choose-xray',
+  multiWanChooseV2rayN: 'multiwan:choose-v2rayn',
   multiWanChanged: 'multiwan:changed'
 } as const
