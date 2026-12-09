@@ -37,6 +37,7 @@ import { testKnobs } from '../testKnobs'
 import { deviceBindingSupported } from '../network/deviceBinding'
 import { pendingLink, pendingLinks, releaseLink } from '../openLinks'
 import { NetworkMonitor } from '../network/interfaces'
+import { MultiWanService } from '../proxy/service'
 import {
   canSealPasswords,
   carryOverNetworkPreferences,
@@ -98,7 +99,10 @@ async function freeSpace(dir: string): Promise<number | null> {
   }
 }
 
-export function registerIpcHandlers(getWindow: () => BrowserWindow | null): DownloadManager {
+export function registerIpcHandlers(getWindow: () => BrowserWindow | null): {
+  manager: DownloadManager
+  multiWan: MultiWanService
+} {
   // The main process keeps the network list, for downloads and the window alike.
   const networks = new NetworkMonitor(async (list) => {
     // First, so no connection opens without a proxy saved under the network's old id.
@@ -109,6 +113,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
       console.error('[plexo] carrying network settings over failed', error)
     }
     manager.networksChanged()
+    multiWan.networksChanged()
     const window = getWindow()
     if (window && !window.isDestroyed()) window.webContents.send(IpcChannels.networksChanged, list)
   })
@@ -140,6 +145,22 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
   const bindingSupport = deviceBindingSupported()
   handle('deviceBindingSupported', async () => bindingSupport)
 
+  // The proxy that lends the networks to other programs (browsers, Telegram, …).
+  const multiWan: MultiWanService = new MultiWanService(networks, bindingSupport, (state) => {
+    const window = getWindow()
+    if (window && !window.isDestroyed()) window.webContents.send(IpcChannels.multiWanChanged, state)
+  })
+  void multiWan.start().catch((error) => {
+    reportFailure('multiWan', error)
+    console.error('[plexo] multi-wan proxy failed to start', error)
+  })
+  handle('multiWanState', () => multiWan.state())
+  handle('multiWanConfigure', (_event, patch) => multiWan.configure(patch ?? {}))
+  handle('multiWanOpenTelegram', async () => {
+    const { port } = multiWan.state().settings
+    await shell.openExternal(`tg://socks?server=127.0.0.1&port=${port}`)
+  })
+
   // The app only ever assigns 'light'/'dark' to nativeTheme.themeSource (main/index.ts's startup
   // call to loadThemeSource() never resolves to 'system') — narrow Electron's wider type here
   // rather than widening our own ThemeSource just to match it.
@@ -161,6 +182,8 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
     if (revision !== undefined && Object.keys(patch).length === 1) return
     // Read back rather than taken from the patch: what was saved is what passed the checks.
     await manager.applySettings(await loadSettings())
+    // A network's proxy (its v2rayNG inbound, say) is also what the Multi-WAN proxy goes through.
+    if (patch?.networkPreferences !== undefined) await multiWan.reload()
   })
 
   // Answered via sendSync from the preload, which blocks the page until returnValue is set — so a
@@ -373,5 +396,5 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
     return telegram.listMediaPage(offsetId, limit)
   })
 
-  return manager
+  return { manager, multiWan }
 }

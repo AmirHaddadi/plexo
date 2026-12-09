@@ -15,10 +15,11 @@ import type {
   UsenetServer,
   UsenetServerInput
 } from './types'
+import type { MultiWanSettings, MultiWanState } from './multiWan'
 
 /** The request/response half of the IPC surface (every IpcChannels entry except the
  * main->renderer push events, downloadUpdated, networksChanged, magnetCheckStatus, historyChanged,
- * linkReceived and updateStateChanged) — one source of truth for
+ * linkReceived, updateStateChanged and multiWanChanged) — one source of truth for
  * both plexoApi (preload) and registerIpcHandlers (main), so a signature drift between the two
  * is a compile error instead of a runtime one. */
 export interface IpcContract {
@@ -108,4 +109,10 @@ export interface IpcContract {
   saveUsenetBackup: { args: [server: UsenetServerInput | null]; result: UsenetServer }
   /** Connects and signs in, over the computer's default route; throws what went wrong. */
   testUsenetServer: { args: [server: UsenetServerInput, backup?: boolean]; result: void }
+  /** The Multi-WAN proxy for other programs (see shared/multiWan.ts). */
+  multiWanState: { args: []; result: MultiWanState }
+  /** Saves these settings over the current ones and applies them. */
+  multiWanConfigure: { args: [patch: Partial<MultiWanSettings>]; result: MultiWanState }
+  /** Opens Telegram's "add proxy" prompt for the Multi-WAN proxy (tg://socks). */
+  multiWanOpenTelegram: { args: []; result: void }
 }

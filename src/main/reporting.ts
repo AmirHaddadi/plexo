@@ -21,7 +21,9 @@ const operations = [
   'preload',
   'bridge',
   'preferences',
-  'telegram'
+  'telegram',
+  'multiWan',
+  'systemProxy'
 ] as const
 type Operation = (typeof operations)[number] | keyof typeof IpcChannels
 

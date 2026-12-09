@@ -23,6 +23,7 @@ import {
 import { startUpdater } from './updater'
 import { testKnobs } from './testKnobs'
 import type { DownloadManager } from './download/downloadManager'
+import type { MultiWanService } from './proxy/service'
 
 import { observeExit, reportFailure, setReporting } from './reporting'
 
@@ -40,6 +41,7 @@ if (!app.requestSingleInstanceLock()) app.exit(0)
 
 let mainWindow: BrowserWindow | null = null
 let downloadManager: DownloadManager | null = null
+let multiWan: MultiWanService | null = null
 let quitAfterSuspending = false
 let tray: Tray | null = null
 let isQuitting = false
@@ -160,8 +162,10 @@ function createWindow(): void {
 
     const activeCount = downloadManager?.activeDownloadCount() ?? 0
     const runsForBrowser = keepsRunningForBrowser()
+    // Other programs are going through the Multi-WAN proxy: it lives as long as Plexo does.
+    const servesProxy = multiWan?.state().running === true
 
-    if (activeCount > 0 || runsForBrowser) {
+    if (activeCount > 0 || runsForBrowser || servesProxy) {
       event.preventDefault()
       mainWindow?.hide()
       ensureTray()
@@ -242,7 +246,9 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  downloadManager = registerIpcHandlers(() => mainWindow)
+  const registered = registerIpcHandlers(() => mainWindow)
+  downloadManager = registered.manager
+  multiWan = registered.multiWan
   void startBridge({
     manager: downloadManager,
     offer: (link) => offerLink(link, ensureWindow())
@@ -285,7 +291,8 @@ app.on('before-quit', (event) => {
     app.exit(0)
   }, 3000)
 
-  void downloadManager.suspendAll().finally(() => {
+  // The system proxy setting goes back before Plexo exits (see proxy/systemProxy.ts).
+  void Promise.allSettled([downloadManager.suspendAll(), multiWan?.shutdown()]).finally(() => {
     clearTimeout(forceQuitTimeout)
     quitAfterSuspending = true
     app.exit(0)
@@ -295,6 +302,7 @@ app.on('before-quit', (event) => {
 app.on('window-all-closed', () => {
   if (process.platform === 'darwin') return
   const activeCount = downloadManager?.activeDownloadCount() ?? 0
-  if (!keepsRunningForBrowser() && activeCount === 0) return app.quit()
+  const servesProxy = multiWan?.state().running === true
+  if (!keepsRunningForBrowser() && activeCount === 0 && !servesProxy) return app.quit()
   ensureTray()
 })

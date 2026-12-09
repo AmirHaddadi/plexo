@@ -14,6 +14,7 @@ import { readJson, updateJson } from './jsonFile'
 import { DEFAULT_DOWNLOAD_SCHEDULE, validSchedule } from '../shared/downloadSchedule'
 import { carryOverDevicePreferences } from '../shared/networkPreferences'
 import { sameProxyEndpoint } from '../shared/proxy'
+import { sanitizeMultiWan } from '../shared/multiWan'
 
 function settingsPath(): string {
   return join(app.getPath('userData'), 'app-settings.json')
@@ -266,6 +267,7 @@ function sanitizeSettings(parsed: unknown): AppSettings {
     settings.speedUnit = parsed.speedUnit
   }
   if (parsed.browserExtensionUsed === true) settings.browserExtensionUsed = true
+  if (parsed.multiWan !== undefined) settings.multiWan = sanitizeMultiWan(parsed.multiWan)
   return settings
 }
 

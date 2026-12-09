@@ -2,6 +2,7 @@ import { hookupIpc } from '@sentry/electron/preload-namespaced'
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { IpcChannels } from '../shared/ipc-channels'
 import type { IpcContract } from '../shared/ipc-contract'
+import type { MultiWanSettings, MultiWanState } from '../shared/multiWan'
 import type {
   AppSettings,
   DownloadUpdate,
@@ -133,6 +134,15 @@ const plexoApi = {
       callback(networks)
     ipcRenderer.on(IpcChannels.networksChanged, listener)
     return () => ipcRenderer.removeListener(IpcChannels.networksChanged, listener)
+  },
+
+  multiWanState: () => invoke('multiWanState'),
+  multiWanConfigure: (patch: Partial<MultiWanSettings>) => invoke('multiWanConfigure', patch),
+  multiWanOpenTelegram: () => invoke('multiWanOpenTelegram'),
+  onMultiWanChanged: (callback: (state: MultiWanState) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, state: MultiWanState): void => callback(state)
+    ipcRenderer.on(IpcChannels.multiWanChanged, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.multiWanChanged, listener)
   },
 
   onMagnetCheckStatus: (callback: (status: MagnetCheckStatus) => void): (() => void) => {

@@ -54,5 +54,9 @@ export const IpcChannels = {
   usenetServer: 'usenet:server',
   saveUsenetServer: 'usenet:save-server',
   saveUsenetBackup: 'usenet:save-backup',
-  testUsenetServer: 'usenet:test-server'
+  testUsenetServer: 'usenet:test-server',
+  multiWanState: 'multiwan:state',
+  multiWanConfigure: 'multiwan:configure',
+  multiWanOpenTelegram: 'multiwan:open-telegram',
+  multiWanChanged: 'multiwan:changed'
 } as const
