@@ -1,3 +1,5 @@
+import type { MultiWanSettings } from './multiWan'
+
 export type NetworkInterfaceKind = 'wifi' | 'usb' | 'ethernet' | 'bridge' | 'other'
 export type IpFamily = 4 | 6
 
@@ -592,6 +594,8 @@ export interface AppSettings {
   /** How speeds are shown everywhere; sizes stay in bytes either way. */
   speedUnit?: SpeedUnit
   browserExtensionUsed?: boolean
+  /** The Multi-WAN proxy for other programs (see shared/multiWan.ts). */
+  multiWan?: MultiWanSettings
 }
 
 /** bytes: MB/s. bits: Mbps, as internet plans and speed tests count them. */
