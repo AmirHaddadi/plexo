@@ -156,6 +156,34 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): {
   })
   handle('multiWanState', () => multiWan.state())
   handle('multiWanConfigure', (_event, patch) => multiWan.configure(patch ?? {}))
+  handle('multiWanRefreshProfiles', async () => {
+    await multiWan.refreshProfiles()
+    return multiWan.state()
+  })
+  handle('multiWanAddLinks', (_event, text) => multiWan.addLinks(String(text ?? '')))
+  handle('multiWanRemoveLink', (_event, key) => multiWan.removeLink(String(key)))
+  handle('multiWanChooseXray', async () => {
+    const window = getWindow()
+    if (!window) return false
+    const result = await dialog.showOpenDialog(window, {
+      title: 'Choose the xray program',
+      properties: ['openFile', 'showHiddenFiles']
+    })
+    if (result.canceled || !result.filePaths[0]) return false
+    await multiWan.configure({ xrayPath: result.filePaths[0] })
+    return true
+  })
+  handle('multiWanChooseV2rayN', async () => {
+    const window = getWindow()
+    if (!window) return false
+    const result = await dialog.showOpenDialog(window, {
+      title: "Choose v2rayN's folder (the one with guiConfigs in it)",
+      properties: ['openDirectory', 'showHiddenFiles']
+    })
+    if (result.canceled || !result.filePaths[0]) return false
+    await multiWan.configure({ v2rayNDir: result.filePaths[0] })
+    return true
+  })
   handle('multiWanOpenTelegram', async () => {
     const { port } = multiWan.state().settings
     await shell.openExternal(`tg://socks?server=127.0.0.1&port=${port}`)

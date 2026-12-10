@@ -139,6 +139,11 @@ const plexoApi = {
   multiWanState: () => invoke('multiWanState'),
   multiWanConfigure: (patch: Partial<MultiWanSettings>) => invoke('multiWanConfigure', patch),
   multiWanOpenTelegram: () => invoke('multiWanOpenTelegram'),
+  multiWanRefreshProfiles: () => invoke('multiWanRefreshProfiles'),
+  multiWanAddLinks: (text: string) => invoke('multiWanAddLinks', text),
+  multiWanRemoveLink: (key: string) => invoke('multiWanRemoveLink', key),
+  multiWanChooseXray: () => invoke('multiWanChooseXray'),
+  multiWanChooseV2rayN: () => invoke('multiWanChooseV2rayN'),
   onMultiWanChanged: (callback: (state: MultiWanState) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, state: MultiWanState): void => callback(state)
     ipcRenderer.on(IpcChannels.multiWanChanged, listener)

@@ -6,6 +6,7 @@ import {
   sanitizeMultiWan as sanitize,
   type MultiWanSettings,
   type MultiWanState,
+  type ProfileOption,
   type UplinkState
 } from '../../shared/multiWan'
 import type { NetworkInterfaceInfo, NetworkPreferences, ProxyConfig } from '../../shared/types'
@@ -16,6 +17,10 @@ import { loadSettings, saveSettings } from '../settings'
 import { MultiWanProxy, type ProxyDialer } from './multiWanProxy'
 import { SystemProxy } from './systemProxy'
 import { Scheduler } from './uplinks'
+import { addLinks, loadLinks, removeLink } from './xray/links'
+import { describe, type Profile } from './xray/profiles'
+import { findV2rayNDir, readV2rayN } from './xray/v2rayN'
+import { findXray, xrayCandidates, XrayRunner, type Tunnel, type XrayBinary } from './xray/xray'
 
 const ATTEMPT_TIMEOUT_MS = 10_000
 const SAMPLE_MS = 1_000
@@ -38,6 +43,12 @@ export class MultiWanService {
   /** Applies run one after another, so a quick on-off-on can't leave two proxies. */
   private queue: Promise<void> = Promise.resolve()
   private readonly sampler: NodeJS.Timeout
+  private readonly xray = new XrayRunner(join(app.getPath('userData'), 'xray'), () => this.push())
+  private xrayBinary: XrayBinary | null = null
+  /** What xrayBinary was looked up for, so it is looked up again only when that changes. */
+  private xrayLookup = ''
+  private v2rayNDir: string | null = null
+  private profiles = new Map<string, { option: ProfileOption; profile?: Profile }>()
 
   constructor(
     private readonly networks: NetworkMonitor,
@@ -71,8 +82,95 @@ export class MultiWanService {
       const saved = await loadSettings()
       this.settings = sanitize(saved.multiWan)
       this.preferences = saved.networkPreferences ?? {}
+      await this.loadProfiles()
       await this.apply()
     })
+  }
+
+  /** Reads v2rayN's list and the pasted links again (v2rayN's only if it changed). */
+  refreshProfiles(): Promise<void> {
+    return this.enqueue(async () => {
+      await this.loadProfiles()
+      await this.applyTunnels()
+    })
+  }
+
+  async addLinks(text: string): Promise<{ added: number; errors: string[] }> {
+    const result = await addLinks(text)
+    await this.refreshProfiles()
+    return result
+  }
+
+  async removeLink(key: string): Promise<void> {
+    await removeLink(key)
+    const tunnels = Object.fromEntries(
+      Object.entries(this.settings.tunnels).filter(([, k]) => k !== key)
+    )
+    await this.configure({ tunnels })
+  }
+
+  private async loadProfiles(): Promise<void> {
+    const profiles = new Map<string, { option: ProfileOption; profile?: Profile }>()
+    this.v2rayNDir = findV2rayNDir(this.settings.v2rayNDir)
+    if (this.v2rayNDir) {
+      try {
+        for (const entry of await readV2rayN(this.v2rayNDir)) {
+          profiles.set(entry.key, {
+            option: {
+              key: entry.key,
+              name: entry.name,
+              detail: entry.profile ? describe(entry.profile) : '',
+              source: 'v2rayN',
+              ...(entry.unsupported && { unsupported: entry.unsupported })
+            },
+            profile: entry.profile
+          })
+        }
+      } catch (error) {
+        reportFailure('multiWan', error)
+      }
+    }
+    for (const link of await loadLinks().catch(() => [])) {
+      profiles.set(link.key, {
+        option: {
+          key: link.key,
+          name: link.profile?.name ?? link.link.slice(0, 32),
+          detail: link.profile ? describe(link.profile) : '',
+          source: 'link',
+          ...(link.unsupported && { unsupported: link.unsupported })
+        },
+        profile: link.profile
+      })
+    }
+    this.profiles = profiles
+
+    const lookup = `${this.settings.xrayPath}\n${this.v2rayNDir ?? ''}`
+    if (lookup !== this.xrayLookup || !this.xrayBinary) {
+      this.xrayLookup = lookup
+      this.xrayBinary = await findXray(xrayCandidates(this.settings.xrayPath, this.v2rayNDir))
+    }
+  }
+
+  /** Xray running for exactly the networks that have a profile, while the proxy is on. */
+  private async applyTunnels(): Promise<void> {
+    const tunnels: Tunnel[] = []
+    if (this.proxy) {
+      for (const uplink of this.scheduler.list()) {
+        const key = this.settings.tunnels[uplink.id]
+        const profile = key ? this.profiles.get(key)?.profile : undefined
+        const iface = this.networks.find(uplink.id)
+        if (!key || !profile || !iface) continue
+        tunnels.push({
+          networkId: uplink.id,
+          device: iface.device,
+          localAddress:
+            iface.addresses.find((a) => a.family === 4)?.address ?? iface.addresses[0]?.address,
+          profileKey: key,
+          profile
+        })
+      }
+    }
+    await this.xray.apply(this.xrayBinary, tunnels)
   }
 
   async configure(patch: Partial<MultiWanSettings>): Promise<MultiWanState> {
@@ -84,6 +182,8 @@ export class MultiWanService {
   networksChanged(): void {
     this.syncUplinks()
     this.push()
+    // A network that came back, or got a new address, needs its tunnel bound again.
+    void this.enqueue(() => this.applyTunnels())
   }
 
   /** Before quitting: the system setting goes back first, then the proxy stops. */
@@ -93,6 +193,7 @@ export class MultiWanService {
       await this.systemProxy.restore().catch((error) => reportFailure('systemProxy', error))
       await this.proxy?.close()
       this.proxy = null
+      await this.xray.stop()
     })
   }
 
@@ -102,7 +203,10 @@ export class MultiWanService {
     const uplinks: UplinkState[] = this.scheduler.list().map((uplink) => {
       const iface = all.find((n) => n.id === uplink.id)
       const preference = this.preferences[uplink.id]
-      const proxy = upstreamOf(preference?.proxy)
+      const tunnelKey = this.settings.tunnels[uplink.id]
+      const tunnel = tunnelKey ? this.profiles.get(tunnelKey) : undefined
+      // A tunnel replaces the network's own proxy setting.
+      const proxy = tunnel ? undefined : upstreamOf(preference?.proxy)
       return {
         id: uplink.id,
         name: preference?.customName?.trim() || iface?.displayName || uplink.id,
@@ -117,6 +221,10 @@ export class MultiWanService {
         txRate: uplink.txRate,
         rxBytes: uplink.rxBytes,
         txBytes: uplink.txBytes,
+        ...(tunnelKey && {
+          tunnel: tunnelKey,
+          tunnelName: tunnel?.option.name ?? 'Missing config'
+        }),
         ...(proxy && {
           via: `${proxy.type} ${proxy.host}:${proxy.port}`,
           viaLoopback: /^(127\.|localhost$|::1$)/i.test(proxy.host)
@@ -141,7 +249,14 @@ export class MultiWanService {
           name: this.preferences[n.id]?.customName?.trim() || n.displayName
         })),
       rxRate: this.rxRate,
-      txRate: this.txRate
+      txRate: this.txRate,
+      xray: {
+        status: this.xray.status,
+        error: this.xray.error,
+        ...(this.xrayBinary && { path: this.xrayBinary.path, version: this.xrayBinary.version }),
+        ...(this.v2rayNDir && { v2rayNDir: this.v2rayNDir })
+      },
+      profiles: [...this.profiles.values()].map((p) => p.option)
     }
   }
 
@@ -162,7 +277,10 @@ export class MultiWanService {
       this.proxy = null
     }
     this.error = undefined
-    if (!enabled) return
+    if (!enabled) {
+      await this.applyTunnels()
+      return
+    }
 
     if (!this.proxy) {
       const proxy = new MultiWanProxy({
@@ -184,6 +302,7 @@ export class MultiWanService {
         return
       }
     }
+    await this.applyTunnels()
 
     this.systemProxyError = undefined
     try {
@@ -212,6 +331,18 @@ export class MultiWanService {
       dial: async (id, host, port, signal) => {
         const iface: NetworkInterfaceInfo | undefined = this.networks.find(id)
         if (!iface) throw new Error('The network is not connected')
+        if (this.settings.tunnels[id]) {
+          // Never direct for a network meant to be tunnelled: a filtered site would leak out
+          // in the clear. The connection fails over to another network instead.
+          const tunnelPort = this.xray.portFor(id)
+          if (!tunnelPort) throw new Error(this.xray.error ?? 'Its v2ray tunnel is not running')
+          return connectThrough(iface, host, port, false, ATTEMPT_TIMEOUT_MS, signal, {
+            enabled: true,
+            type: 'socks5',
+            host: '127.0.0.1',
+            port: tunnelPort
+          })
+        }
         // Through the network's own proxy when it has one: a v2rayNG/v2rayN inbound reached
         // over that network, so each line keeps its own tunnel out.
         return connectThrough(

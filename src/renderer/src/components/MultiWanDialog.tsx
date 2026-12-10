@@ -1,5 +1,5 @@
-import type { MultiWanSettings, MultiWanState, UplinkState } from '@shared/multiWan'
-import { AlertTriangle, Copy, Send, Waypoints } from 'lucide-react'
+import type { MultiWanSettings, MultiWanState, ProfileOption, UplinkState } from '@shared/multiWan'
+import { AlertTriangle, Copy, Send, Waypoints, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useFormatSpeed } from '../hooks/useFormatSpeed'
 import { describeError, formatBytes } from '../utils/format'
@@ -7,6 +7,7 @@ import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog'
 import { Input } from './ui/input'
 import { Switch } from './ui/switch'
+import { Textarea } from './ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 
 const hintClass = 'text-[12px] leading-snug text-muted-foreground'
@@ -85,6 +86,11 @@ function MultiWanPanel({ state }: { state: MultiWanState }): React.JSX.Element {
   const [port, setPort] = useState(String(settings.port))
   const [sticky, setSticky] = useState(settings.stickyHosts.join(', '))
   const [bypass, setBypass] = useState(settings.bypassHosts.join(', '))
+
+  // v2rayN's list may have changed since the dialog was last open.
+  useEffect(() => {
+    void window.plexo.multiWanRefreshProfiles().catch(() => {})
+  }, [])
 
   const save = async (patch: Partial<MultiWanSettings>): Promise<void> => {
     setBusy(true)
@@ -183,6 +189,8 @@ function MultiWanPanel({ state }: { state: MultiWanState }): React.JSX.Element {
           </Button>
         </div>
 
+        <TunnelsSection state={state} busy={busy} save={save} />
+
         <div className="flex flex-col gap-1.5">
           <div className="flex items-baseline justify-between">
             <span className="font-medium">Networks</span>
@@ -199,6 +207,13 @@ function MultiWanPanel({ state }: { state: MultiWanState }): React.JSX.Element {
             <UplinkRow
               key={uplink.id}
               uplink={uplink}
+              profiles={state.profiles}
+              onTunnel={(key) => {
+                const tunnels = { ...settings.tunnels }
+                if (key) tunnels[uplink.id] = key
+                else delete tunnels[uplink.id]
+                void save({ tunnels })
+              }}
               disabled={busy}
               onExclude={() => void save({ excluded: [...settings.excluded, uplink.id] })}
               onWeight={(weight) =>
@@ -222,8 +237,9 @@ function MultiWanPanel({ state }: { state: MultiWanState }): React.JSX.Element {
             </div>
           ))}
           <p className={hintClass}>
-            A network with a proxy of its own (set in its network menu: a v2rayNG or v2rayN inbound,
-            say) sends its share through that proxy, reached over that network.
+            A network with a v2ray config sends its share through its own tunnel, bound to that
+            network, so two networks on one config still add up. Without one, a network uses the
+            proxy set in its network menu, if any.
           </p>
         </div>
 
@@ -259,13 +275,190 @@ function MultiWanPanel({ state }: { state: MultiWanState }): React.JSX.Element {
   )
 }
 
+/** v2ray: where Xray and the configs come from, one config for every network at once, and
+ * links pasted by hand. Each network's own pick is on its row below. */
+function TunnelsSection({
+  state,
+  busy,
+  save
+}: {
+  state: MultiWanState
+  busy: boolean
+  save: (patch: Partial<MultiWanSettings>) => Promise<void>
+}): React.JSX.Element {
+  const { xray, profiles, settings, uplinks } = state
+  const [links, setLinks] = useState('')
+  const [pasting, setPasting] = useState(false)
+  const [result, setResult] = useState<string | null>(null)
+  const fromV2rayN = profiles.filter((p) => p.source === 'v2rayN').length
+  const pasted = profiles.filter((p) => p.source === 'link')
+  const keys = new Set(uplinks.map((u) => settings.tunnels[u.id] ?? ''))
+  const shared = keys.size === 1 ? [...keys][0] : null
+
+  const add = async (): Promise<void> => {
+    try {
+      const { added, errors } = await window.plexo.multiWanAddLinks(links)
+      setResult([`${added} added`, ...errors].join(' · '))
+      if (errors.length === 0) {
+        setLinks('')
+        setPasting(false)
+      }
+    } catch (e) {
+      setResult(describeError(e))
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between">
+        <span className="font-medium">v2ray</span>
+        <span className="text-[12px] text-muted-foreground">
+          {xray.version ? `Xray ${xray.version}` : 'Xray not found'}
+          {xray.status === 'running' && ' · running'}
+          {xray.status === 'starting' && ' · starting…'}
+        </span>
+      </div>
+      {!xray.version && (
+        <Warning>
+          Plexo runs your own Xray to reach v2ray servers: install v2rayN (or Xray), or{' '}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => void window.plexo.multiWanChooseXray()}
+          >
+            choose the xray file
+          </button>
+          .
+        </Warning>
+      )}
+      {xray.status === 'error' && xray.error && <Warning>{xray.error}</Warning>}
+
+      <div className={rowClass}>
+        <span className="text-[12.5px] text-[var(--text-secondary)]">
+          {xray.v2rayNDir
+            ? `${fromV2rayN} config${fromV2rayN === 1 ? '' : 's'} from v2rayN`
+            : 'v2rayN not found'}
+          {pasted.length > 0 && ` · ${pasted.length} pasted`}
+        </span>
+        <div className="flex gap-1.5">
+          {!xray.v2rayNDir && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => void window.plexo.multiWanChooseV2rayN()}
+            >
+              Choose v2rayN folder
+            </Button>
+          )}
+          <Button size="xs" variant="outline" onClick={() => setPasting(!pasting)}>
+            Paste links
+          </Button>
+        </div>
+      </div>
+
+      {pasting && (
+        <div className="flex flex-col gap-1.5">
+          <Textarea
+            value={links}
+            onChange={(e) => setLinks(e.target.value)}
+            placeholder="vless://…, vmess://…, trojan://…, ss://… — one a line, or a subscription"
+            className="min-h-20 font-mono text-[11.5px]"
+          />
+          <div className="flex justify-end">
+            <Button size="xs" disabled={!links.trim()} onClick={() => void add()}>
+              Add
+            </Button>
+          </div>
+        </div>
+      )}
+      {result && <p className={hintClass}>{result}</p>}
+      {pasted.map((p) => (
+        <div key={p.key} className="flex items-center justify-between text-[12px]">
+          <span className="truncate">
+            {p.name} <span className="text-muted-foreground">{p.detail}</span>
+          </span>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`Remove ${p.name}`}
+            onClick={() => void window.plexo.multiWanRemoveLink(p.key)}
+          >
+            <X />
+          </Button>
+        </div>
+      ))}
+
+      {uplinks.length > 1 && profiles.length > 0 && (
+        <div className={rowClass}>
+          <span>Every network through</span>
+          <TunnelSelect
+            value={shared}
+            profiles={profiles}
+            disabled={busy}
+            onChange={(key) =>
+              void save({
+                tunnels: key ? Object.fromEntries(uplinks.map((u) => [u.id, key])) : {}
+              })
+            }
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Direct, or one of the configs; `value` null shows "Mixed" (the networks differ). */
+function TunnelSelect({
+  value,
+  profiles,
+  disabled,
+  onChange
+}: {
+  value: string | null
+  profiles: ProfileOption[]
+  disabled: boolean
+  onChange: (key: string) => void
+}): React.JSX.Element {
+  const group = (source: ProfileOption['source']): ProfileOption[] =>
+    profiles.filter((p) => p.source === source)
+  const option = (p: ProfileOption): React.JSX.Element => (
+    <option key={p.key} value={p.key} disabled={Boolean(p.unsupported)}>
+      {p.name}
+      {p.unsupported ? ` — ${p.unsupported}` : ` (${p.detail})`}
+    </option>
+  )
+  return (
+    <select
+      value={value ?? 'mixed'}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      className="max-w-[260px] truncate rounded border-[0.5px] border-border bg-transparent px-1.5 py-0.5 text-[12px]"
+    >
+      {value === null && (
+        <option value="mixed" disabled>
+          Mixed
+        </option>
+      )}
+      <option value="">Direct (no v2ray)</option>
+      {group('v2rayN').length > 0 && (
+        <optgroup label="v2rayN">{group('v2rayN').map(option)}</optgroup>
+      )}
+      {group('link').length > 0 && <optgroup label="Pasted">{group('link').map(option)}</optgroup>}
+    </select>
+  )
+}
+
 function UplinkRow({
   uplink,
+  profiles,
+  onTunnel,
   disabled,
   onExclude,
   onWeight
 }: {
   uplink: UplinkState
+  profiles: ProfileOption[]
+  onTunnel: (key: string) => void
   disabled: boolean
   onExclude: () => void
   onWeight: (weight: number) => void
@@ -310,6 +503,17 @@ function UplinkRow({
         </span>
         {uplink.failures > 0 && <span>{uplink.failures} failed</span>}
       </div>
+      {profiles.length > 0 && (
+        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+          <span className="text-muted-foreground">Through</span>
+          <TunnelSelect
+            value={uplink.tunnel ?? ''}
+            profiles={profiles}
+            disabled={disabled}
+            onChange={onTunnel}
+          />
+        </div>
+      )}
       {uplink.via && (
         <div className="text-[11px] text-muted-foreground">
           via <span className="font-mono">{uplink.via}</span>
